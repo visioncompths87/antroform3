@@ -55,7 +55,7 @@ export async function startLevel() {
 }
 export function onLevel(f) { listeners.add(f); return () => listeners.delete(f); }
 
-/** Rata-rata sudut mentah selama ms milidetik (untuk kalibrasi). */
+/** Rata-rata sudut mentah selama ms milidetik (untuk koreksi sensor). */
 export function sampleRaw(ms = 2000) {
   return new Promise(res => {
     const rs = [], ps = [];

@@ -1,9 +1,9 @@
 // Layar penandaan: titik hasil deteksi otomatis dapat digeser dengan jari (geser relatif + kaca pembesar),
 // zoom dua jari, dan geser halus per piksel.
-import { POINTS, DIMS, computeDims } from './dims.js';
+import { POINTS, DIMS, DEPTH_DIMS, computeDims, labelOf } from './dims.js';
 
 export const SRC_COL = { stiker: '#2e7d32', penanda: '#1565c0', a4: '#E36414', siluet: '#6a1b9a', pose: '#00838f', perkiraan: '#ef6c00', manual: '#111111' };
-export const SRC_NAME = { stiker: 'stiker', penanda: 'penanda biru', a4: 'kertas A4', siluet: 'siluet', pose: 'MediaPipe', perkiraan: 'perkiraan – cek!', manual: 'digeser manual' };
+export const SRC_NAME = { penanda: 'penanda biru', a4: 'kertas A4', siluet: 'siluet', pose: 'pose', perkiraan: 'perkiraan – cek!', manual: 'digeser manual' };
 
 const LINES = { side: [['FL1', 'FL2', '#1565c0', 'lantai'], ['SD1', 'SD2', '#1565c0', 'dudukan']], front: [] };
 
@@ -53,8 +53,9 @@ export function drawPoints(g, defs, pts, u, opt = {}) {
  * custom (opsional, dipakai uji dinding dan uji kedalaman): { defs, draw(g, pts, u, opt), panel(pts) => html }.
  * Tambahan bila perlu: snap(id, titik, jangkauan) menempelkan ketukan ke tepi; redetectText; noRedetect.
  * Dengan custom, titik boleh belum ada: ketuk tombol titik, lalu ketuk letaknya di foto.
+ * Tanpa custom, tombol titik memperbesar foto ke titik itu. corrected(pts) => ukuran terkoreksi jarak atau null.
  */
-export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, custom = null }) {
+export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, custom = null, corrected = null }) {
   const defs = custom?.defs ?? POINTS[view];
   return new Promise(resolve => {
     const t0 = performance.now();
@@ -62,7 +63,7 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
     const root = document.createElement('div'); root.className = 'ed';
     root.innerHTML = `
       <div class="cv"><canvas class="main"></canvas><div class="loupe hide"><canvas class="lp" width="150" height="150"></canvas></div><div class="msg"></div></div>
-      <div class="pick ${custom ? '' : 'hide'}">${custom ? defs.map(d => `<button data-p="${d.id}">${d.label}</button>`).join('') : ''}</div>
+      <div class="pick">${defs.map(d => `<button data-p="${d.id}">${d.label}</button>`).join('')}</div>
       <div class="panel"><div class="legend small"></div><table class="dims"></table><div class="pl small muted"></div></div>
       <div class="tools">
         <button class="btn sm sec" data-a="fit">⤢ Pas</button>
@@ -99,12 +100,14 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
     function panel() {
       if (custom) return customPanel();
       const r = computeDims(view, pts, opts);
-      const rows = DIMS.filter(d => d.view === view).map(d => `<tr><td>${d.d}</td><td>${d.name}</td><td class="n">${r.dims[d.key] == null ? '–' : r.dims[d.key].toFixed(1)}</td><td>mm</td></tr>`).join('');
-      root.querySelector('table.dims').innerHTML = `<tr><th>No</th><th>Dimensi</th><th class="n">Hasil</th><th></th></tr>${rows}`;
-      const est = POINTS[view].filter(d => pts[d.id]?.src === 'perkiraan').map(d => d.id);
+      const c = view === 'side' ? corrected?.(pts) : null, n = v => v == null ? '–' : v.toFixed(1);
+      const rows = DIMS.filter(d => d.view === view).map(d => `<tr><td>${d.d}</td><td>${d.name}</td><td class="n">${n(r.dims[d.key])}</td>${view === 'side' ? `<td class="n">${DEPTH_DIMS.includes(d.key) ? n(c?.[d.key]) : ''}</td>` : ''}</tr>`).join('');
+      root.querySelector('table.dims').innerHTML = `<tr><th>No</th><th>Dimensi (mm)</th><th class="n">Hasil</th>${view === 'side' ? '<th class="n">Dikoreksi</th>' : ''}</tr>${rows}`;
+      const est = POINTS[view].filter(d => pts[d.id]?.src === 'perkiraan').map(d => d.label);
+      root.querySelectorAll('[data-p]').forEach(b => { const p = pts[b.dataset.p]; b.className = b.dataset.p === sel ? 'arm' : p && p.src !== 'perkiraan' ? 'done' : ''; });
       root.querySelector('.pl').innerHTML = (r.scale ? `Skala: ${r.scale.k.toFixed(3)} mm/piksel (A4 = ${r.scale.a4px.toFixed(0)} piksel). ` : 'Skala belum ada: tandai kedua ujung kertas A4. ')
-        + (est.length ? `<b style="color:#ef6c00">Perlu dicek (perkiraan): ${est.join(', ')}</b>` : 'Semua titik terdeteksi.')
-        + (sel ? `<br>Terpilih: <b>${sel}</b> – ${POINTS[view].find(d => d.id === sel)?.name}` : '');
+        + (est.length ? `<b style="color:#ef6c00">Perlu dicek (perkiraan): ${est.join(', ')}</b>` : 'Periksa tiap titik: ketuk namanya di atas, lalu geser ke tepi tubuh.')
+        + (sel ? `<br>Terpilih: <b>${labelOf(view, sel)}</b> – ${POINTS[view].find(d => d.id === sel)?.name}` : '');
       root.querySelector('.legend').innerHTML = Object.entries(SRC_NAME).map(([k, v]) => `<span><i style="background:${SRC_COL[k]}"></i>${v}</span>`).join('');
     }
     function draw() {
@@ -204,7 +207,15 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
       msg.textContent = 'Mendeteksi…';
       pts = await onRedetect(pts); if (custom) armed = nextMissing(); panel(); dirty = true;
     };
-    root.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => { armed = armed === b.dataset.p ? null : b.dataset.p; panel(); dirty = true; }; });
+    root.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => {
+      const id = b.dataset.p;
+      if (custom) armed = armed === id ? null : id;
+      else if (pts[id]) { // perbesar ke titik supaya mudah digeser
+        sel = id; s = Math.max(s, 5 * Math.min(cvWrap.clientWidth / bmp.width, cvWrap.clientHeight / bmp.height)); fitted = false;
+        tx = cvWrap.clientWidth / 2 - pts[id].x * s; ty = cvWrap.clientHeight / 2 - pts[id].y * s;
+      }
+      panel(); dirty = true;
+    }; });
     if (custom) armed = nextMissing();
     if (custom?.noRedetect) $('re').classList.add('hide');
     const close = saved => { root.remove(); ro.disconnect(); resolve({ saved, points: pts, seconds: Math.round((performance.now() - t0) / 1000) }); };

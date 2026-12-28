@@ -1,5 +1,5 @@
-// Deteksi otomatis: stiker kuning (titik tubuh), penanda biru (lantai & dudukan), kertas A4 lipat,
-// dan titik siluet (puncak kepala, bokong, pinggul, deltoid). Semua hasil dapat digeser manual.
+// Deteksi otomatis tanpa stiker di badan: penanda biru (lantai & dudukan), kertas A4 lipat, titik siluet
+// (kepala, bokong, lutut, paha, pinggul, deltoid, siku), dan perkiraan dari pose. Semua hasil dapat digeser manual.
 import { detectImage } from './pose.js';
 import { POINTS } from './dims.js';
 
@@ -40,16 +40,15 @@ export function components(mask, w, h, minArea, maxArea) {
 
 function classify(img) {
   const { data, width: w, height: h } = img, n = w * h;
-  const yel = new Uint8Array(n), blu = new Uint8Array(n), wht = new Uint8Array(n), drk = new Uint8Array(n);
+  const blu = new Uint8Array(n), wht = new Uint8Array(n), drk = new Uint8Array(n);
   for (let i = 0, p = 0; i < n; i++, p += 4) {
     const r = data[p], g = data[p + 1], b = data[p + 2];
     const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-    if (r > 140 && g > 120 && b < 130 && r - b > 60 && g - b > 50 && (r > g ? r - g : g - r) < 80) yel[i] = 1;
-    else if (b > 110 && b - r > 60 && b - g > 15 && r < 130) blu[i] = 1;
+    if (b > 110 && b - r > 60 && b - g > 15 && r < 130) blu[i] = 1;
     else if (mn > 165 && mx - mn < 45) wht[i] = 1;
     if (mx < 80) drk[i] = 1;
   }
-  return { yel, blu, wht, drk };
+  return { blu, wht, drk };
 }
 
 function darkAround(drk, w, h, c, half) {
@@ -71,19 +70,16 @@ function darkAround(drk, w, h, c, half) {
   return best;
 }
 
-function findStickers(cls, w, h) {
-  const res = { yellow: [], blue: [] };
-  const maxA = 0.002 * w * h;
-  for (const [key, m] of [['yellow', cls.yel], ['blue', cls.blu]]) {
-    for (const c of components(m.slice(), w, h, 10, maxA)) {
-      const bw = c.maxx - c.minx + 1, bh = c.maxy - c.miny + 1;
-      if (bw < 3 || bh < 3 || bw / bh > 2.5 || bh / bw > 2.5) continue;
-      if (c.area / (bw * bh) < 0.45) continue;
-      const ctr = { x: (c.minx + c.maxx) / 2, y: (c.miny + c.maxy) / 2 };
-      const ring = darkAround(cls.drk, w, h, ctr, Math.max(bw, bh) / 2);
-      if (ring < 0.4) continue;
-      res[key].push({ x: ctr.x, y: ctr.y, size: Math.max(bw, bh), score: ring });
-    }
+function findBlueMarkers(cls, w, h) {
+  const res = [];
+  for (const c of components(cls.blu, w, h, 10, 0.002 * w * h)) {
+    const bw = c.maxx - c.minx + 1, bh = c.maxy - c.miny + 1;
+    if (bw < 3 || bh < 3 || bw / bh > 2.5 || bh / bw > 2.5) continue;
+    if (c.area / (bw * bh) < 0.45) continue;
+    const ctr = { x: (c.minx + c.maxx) / 2, y: (c.miny + c.maxy) / 2 };
+    const ring = darkAround(cls.drk, w, h, ctr, Math.max(bw, bh) / 2);
+    if (ring < 0.4) continue;
+    res.push({ x: ctr.x, y: ctr.y, size: Math.max(bw, bh), score: ring });
   }
   return res;
 }
@@ -123,9 +119,10 @@ function findA4(cls, w, h, roi) {
     if (roi) {
       const d = Math.hypot(c.cx - roi.x, c.cy - roi.y) / roi.H;
       if (len < 0.1 * roi.H || len > 0.5 * roi.H) continue;
+      if (d > 0.2) continue; // kertas di anggota badan lain tidak sebidang, jangan dipakai
       score = 1 / (0.05 + d);
     } else score = len;
-    cands.push({ a: ends[0], b: ends[1], len, score });
+    cands.push({ a: ends[0], b: ends[1], len, width: W, score });
   }
   cands.sort((p, q) => q.score - p.score);
   return cands[0] || null;
@@ -145,6 +142,54 @@ function rowExtent(mask, y, x0, x1) {
   return l < 0 ? null : { l, r };
 }
 
+/** Berjalan dari p (piksel foto) ke arah (dx,dy) sampai keluar dari siluet; null bila mulai di luar atau tepinya terlalu jauh. */
+function exitEdge(mask, W, p, dx, dy, limit) {
+  const mk = mask.w / W, n = Math.ceil(limit * mk);
+  let x = p.x * mk, y = p.y * mk;
+  if (maskAt(mask, x, y) <= 0.5) return null;
+  for (let i = 0; i < n; i++) {
+    if (maskAt(mask, x + dx, y + dy) <= 0.5) return { x: x / mk, y: y / mk };
+    x += dx; y += dy;
+  }
+  return null;
+}
+/** Foto samping: lutut, paha, dan lipatan belakang lutut dari tepi siluet. */
+function sideEdges(mask, W, P, f, H) {
+  const out = {}, hip = P(24), knee = P(26), ank = P(28), step = W / mask.w;
+  const thigh = t => ({ x: hip.x + (knee.x - hip.x) * t, y: hip.y + (knee.y - hip.y) * t });
+  const highest = (t0, t1, limit) => { // titik tertinggi di atas garis tengah paha
+    let best = null;
+    for (let t = t0; t <= t1; t += 0.02) { const e = exitEdge(mask, W, thigh(t), 0, -1, limit); if (e && (!best || e.y < best.y)) best = e; }
+    return best;
+  };
+  out.S6 = highest(0.9, 1.02, 0.09 * H);
+  out.S9 = highest(0.45, 0.7, 0.11 * H);
+  for (let y = knee.y - 0.04 * H; y <= knee.y + 0.05 * H; y += step) {
+    const e = exitEdge(mask, W, { x: knee.x, y }, f, 0, 0.1 * H);
+    if (e && (!out.S7 || (e.x - out.S7.x) * f > 0)) out.S7 = e;
+  }
+  // popliteal: tepi belakang betis tepat di bawah lutut, setinggi sisi bawah paha di belakangnya
+  const calf = exitEdge(mask, W, { x: knee.x + (ank.x - knee.x) * 0.3, y: knee.y + (ank.y - knee.y) * 0.3 }, -f, 0, 0.1 * H);
+  if (calf) {
+    const x = calf.x - f * 0.015 * H, t = (x - hip.x) / ((knee.x - hip.x) || 1);
+    const under = t > 0.3 && t < 1.1 ? exitEdge(mask, W, { x, y: thigh(t).y }, 0, 1, 0.09 * H) : null;
+    if (under) out.S8 = { x: calf.x, y: under.y };
+  }
+  return out;
+}
+/** Foto depan: sisi luar siku dari tepi siluet. Kanan peserta = kiri gambar. */
+function frontElbows(mask, W, P, H) {
+  const outer = (p, dir) => {
+    let best = null;
+    for (let dy = -0.02; dy <= 0.03; dy += 0.005) {
+      const e = exitEdge(mask, W, { x: p.x, y: p.y + dy * H }, dir, 0, 0.09 * H);
+      if (e && (!best || (e.x - best.x) * dir > 0)) best = e;
+    }
+    return best;
+  };
+  return { S4: outer(P(14), -1), S5: outer(P(13), 1) };
+}
+
 /**
  * Deteksi lengkap pada satu foto.
  * @param {ImageBitmap} bmp foto ukuran penuh  @param {'side'|'front'} view
@@ -152,7 +197,7 @@ function rowExtent(mask, y, x0, x1) {
  */
 export async function autoDetect(bmp, view) {
   const W = bmp.width, H = bmp.height;
-  const info = { pose: false, mask: false, yellow: 0, blue: 0, a4: false, w: W, h: H };
+  const info = { pose: false, mask: false, blue: 0, a4: false, w: W, h: H };
   // pose + topeng
   let lm = null, mask = null, pk = 1;
   try {
@@ -164,50 +209,43 @@ export async function autoDetect(bmp, view) {
   const bodyH = lm ? Math.abs(lm[0].y - Math.max(lm[27].y, lm[28].y)) * H * 1.15 : H * 0.7;
   const f = lm ? Math.sign(lm[0].x - lm[24].x) || 1 : 1; // arah hadap pada foto samping
 
-  // warna (stiker, A4) pada resolusi kerja
+  // warna (penanda biru, A4) pada resolusi kerja
   const wk = drawScaled(bmp, WORK_MAX);
   const img = wk.c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, wk.c.width, wk.c.height);
   const cls = classify(img);
   const toFull = q => ({ ...q, x: q.x / wk.k, y: q.y / wk.k });
-  const st = findStickers(cls, img.width, img.height);
-  const yellow = st.yellow.map(toFull), blue = st.blue.map(toFull);
-  info.yellow = yellow.length; info.blue = blue.length;
+  const blue = view === 'side' ? findBlueMarkers(cls, img.width, img.height).map(toFull) : [];
+  info.blue = blue.length;
 
-  let roi = null;
-  if (lm) {
-    const a = view === 'side' ? P(26) : P(11), b = view === 'side' ? P(28) : P(13);
-    roi = { x: (a.x + b.x) / 2 * wk.k, y: (a.y + b.y) / 2 * wk.k, H: bodyH * wk.k };
-  }
-  const a4 = findA4(cls, img.width, img.height, roi);
+  // kertas yang sebidang: foto samping = tungkai kanan, foto depan = lengan kanan (lengan kiri bila di kanan tidak ada)
+  const limbs = view === 'side' ? [[26, 28]] : [[12, 14], [11, 13]];
+  let a4 = null, limb = limbs[0];
+  if (lm) for (const l of limbs) {
+    const a = P(l[0]), b = P(l[1]);
+    a4 = findA4(cls, img.width, img.height, { x: (a.x + b.x) / 2 * wk.k, y: (a.y + b.y) / 2 * wk.k, H: bodyH * wk.k });
+    if (a4) { limb = l; break; }
+  } else a4 = findA4(cls, img.width, img.height, null);
 
   const pts = {};
   const set = (id, x, y, src) => { pts[id] = src === 'penanda' ? { x, y, src, ref: true } : { x, y, src }; };
   const add = (p, dx, dy) => p ? { x: p.x + dx * bodyH, y: p.y + dy * bodyH } : null;
   const tmpl = (rx, ry) => ({ x: rx * W, y: ry * H });
 
-  // --- harapan posisi stiker dari pose ---
-  let expected = {};
-  if (view === 'side') {
-    expected = lm ? {
+  // --- letak awal titik tubuh dari pose, lalu ditempelkan ke tepi siluet bila tepinya terbaca ---
+  const guess = view === 'side'
+    ? (lm ? {
       S1: add(P(12), 0, -0.03), S3: add(P(14), 0, 0.03), S6: add(P(26), 0, -0.04),
       S7: add(P(26), f * 0.045, 0), S8: add(P(26), -f * 0.02, 0.01),
       S9: add({ x: P(24).x + (P(26).x - P(24).x) * 0.45, y: P(24).y + (P(26).y - P(24).y) * 0.45 }, 0, -0.05),
-    } : { S1: tmpl(.45, .3), S3: tmpl(.45, .5), S6: tmpl(.7, .6), S7: tmpl(.74, .64), S8: tmpl(.66, .66), S9: tmpl(.55, .6) };
-  } else {
-    expected = lm ? {
+    } : { S1: tmpl(.45, .3), S3: tmpl(.45, .5), S6: tmpl(.7, .6), S7: tmpl(.74, .64), S8: tmpl(.66, .66), S9: tmpl(.55, .6) })
+    : (lm ? {
       S1: add(P(12), 0, -0.03), S2: add(P(11), 0, -0.03), S4: add(P(14), -0.03, 0), S5: add(P(13), 0.03, 0),
-    } : { S1: tmpl(.38, .3), S2: tmpl(.62, .3), S4: tmpl(.3, .5), S5: tmpl(.7, .5) };
+    } : { S1: tmpl(.38, .3), S2: tmpl(.62, .3), S4: tmpl(.3, .5), S5: tmpl(.7, .5) });
+  for (const [id, e] of Object.entries(guess)) set(id, e.x, e.y, 'perkiraan');
+  if (mask && lm) {
+    const edge = view === 'side' ? sideEdges(mask, W, P, f, bodyH) : frontElbows(mask, W, P, bodyH);
+    for (const [id, e] of Object.entries(edge)) if (e) set(id, e.x, e.y, 'siluet');
   }
-  // pencocokan rakus terdekat
-  const pairs = [];
-  for (const [id, e] of Object.entries(expected)) yellow.forEach((s, j) => pairs.push({ id, j, d: Math.hypot(s.x - e.x, s.y - e.y) }));
-  pairs.sort((a, b) => a.d - b.d);
-  const usedId = new Set(), usedJ = new Set();
-  for (const q of pairs) {
-    if (usedId.has(q.id) || usedJ.has(q.j) || q.d > 0.12 * bodyH) continue;
-    usedId.add(q.id); usedJ.add(q.j); set(q.id, yellow[q.j].x, yellow[q.j].y, 'stiker');
-  }
-  for (const [id, e] of Object.entries(expected)) if (!pts[id]) set(id, e.x, e.y, 'perkiraan');
 
   if (view === 'side') {
     // penanda biru: lantai (bawah) dan dudukan (atas)
@@ -267,12 +305,32 @@ export async function autoDetect(bmp, view) {
 
   // kertas A4
   if (a4) {
-    info.a4 = true;
+    info.a4 = true; info.a4_limb = lm ? (view === 'side' ? 'kaki_kanan' : limb[0] === 12 ? 'lengan_kanan' : 'lengan_kiri') : null;
     const [p, q] = [toFull(a4.a), toFull(a4.b)].sort((u, v) => u.y - v.y);
-    set('A4a', p.x, p.y, 'a4'); set('A4b', q.x, q.y, 'a4');
+    const src = lm ? 'a4' : 'perkiraan'; // tanpa pose tidak diketahui kertas ini ada di kaki atau di lengan
+    set('A4a', p.x, p.y, src); set('A4b', q.x, q.y, src);
+    if (view === 'front' && lm) {
+      // kertas menonjol di sisi luar lengan dan bisa ikut terbaca sebagai siluet: pakai tepi dalam kertas
+      const hw = a4.width / wk.k / 2, right = limb[0] === 12;
+      for (const id of right ? ['DLR', 'S4'] : ['DLL', 'S5']) {
+        const e = pts[id];
+        if (e?.src !== 'siluet' || e.y < p.y || e.y > q.y) continue;
+        const cx = p.x + (q.x - p.x) * (e.y - p.y) / ((q.y - p.y) || 1);
+        if (Math.abs(e.x - cx) <= hw * 1.5) e.x = right ? cx + hw : cx - hw;
+      }
+    }
   } else {
-    const a = lm ? (view === 'side' ? P(26) : P(11)) : tmpl(.6, .6), b = lm ? (view === 'side' ? P(28) : P(13)) : tmpl(.6, .8);
+    const a = lm ? P(limb[0]) : tmpl(.6, .6), b = lm ? P(limb[1]) : tmpl(.6, .8);
     set('A4a', a.x, a.y + 0.02 * bodyH, 'perkiraan'); set('A4b', b.x, b.y - 0.02 * bodyH, 'perkiraan');
+  }
+  if (view === 'front') {
+    // titik untuk membaca jarak ke kamera samping; ketelitian sekitar 1 cm sudah cukup
+    const src = lm ? 'pose' : 'perkiraan', k = lm ? P(26) : tmpl(.42, .68), an = lm ? P(28) : tmpl(.42, .88);
+    const eye = lm ? P(6) : tmpl(.47, .15), ears = lm ? { x: (P(7).x + P(8).x) / 2, y: (P(7).y + P(8).y) / 2 } : tmpl(.5, .15);
+    const shin = { x: (k.x + an.x) / 2, y: (k.y + an.y) / 2 };
+    const outer = mask && lm ? exitEdge(mask, W, shin, -1, 0, 0.08 * bodyH) : null;
+    outer ? set('ZK', outer.x, outer.y, 'siluet') : set('ZK', shin.x - 0.045 * bodyH, shin.y, src);
+    set('ZL', k.x, k.y, src); set('ZM', eye.x, eye.y, src); set('ZP', ears.x, ears.y, src);
   }
   // pastikan semua titik ada
   for (const d of POINTS[view]) if (!pts[d.id]) set(d.id, W / 2, H / 2, 'perkiraan');

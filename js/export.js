@@ -1,11 +1,16 @@
 // Ekspor semua data ke satu file ZIP: CSV angka, CSV titik, foto asli, foto bertanda, metadata.
 import { db } from './db.js';
-import { DIMS, POINTS, computeDims } from './dims.js';
+import { DIMS, DEPTH_DIMS, POINTS, computeDims, correctedDims } from './dims.js';
 import { drawOverlay } from './editor.js';
 import { renderWall, wallRows } from './wall.js';
 import { renderMarked, depthTables } from './depth.js';
 
 export const dimOpts = ph => ({ refMarkerMm: ph?.meta?.settings?.ref_marker_mm ?? 25 });
+/** Koreksi jarak dari sepasang foto. Jarak hanya dipakai bila benar-benar diisi dari meteran. */
+export function pairCorrected(side, front) {
+  const q = ph => ph && { points: ph.points, w: ph.w, h: ph.h, distance: ph.meta?.settings?.distance_set ? ph.meta.settings.distance_m * 1000 : null };
+  return correctedDims(q(side), q(front), dimOpts(side));
+}
 let jszipP = null;
 function loadJSZip() {
   jszipP ??= new Promise((res, rej) => {
@@ -25,7 +30,7 @@ function toCSV(rows, sep = ',', decComma = false) {
   return rows.map(r => r.map(v => (decComma && typeof v === 'number') ? String(v).replace('.', ',') : v).map(csvCell).join(sep)).join('\r\n');
 }
 
-export async function renderAnnotated(photo) {
+export async function renderAnnotated(photo, corrected = null) {
   const bmp = await createImageBitmap(photo.blob);
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
@@ -34,7 +39,7 @@ export async function renderAnnotated(photo) {
   const r = computeDims(photo.view, photo.points, dimOpts(photo));
   const lines = [`${photo.code} – foto ${photo.view === 'side' ? 'samping' : 'depan'}`,
     r.scale ? `skala ${r.scale.k.toFixed(4)} mm/px` : 'skala: -',
-    ...DIMS.filter(d => d.view === photo.view).map(d => `${d.d}. ${d.name}: ${r.dims[d.key] == null ? '-' : r.dims[d.key].toFixed(1) + ' mm'}`)];
+    ...DIMS.filter(d => d.view === photo.view).map(d => `${d.d}. ${d.name}: ${r.dims[d.key] == null ? '-' : r.dims[d.key].toFixed(1) + ' mm'}${corrected?.[d.key] != null && photo.view === 'side' ? ` (dikoreksi ${corrected[d.key].toFixed(1)} mm)` : ''}`)];
   g.font = `${u * 7}px sans-serif`;
   const bw = Math.max(...lines.map(l => g.measureText(l).width)) + u * 10, bh = lines.length * u * 9 + u * 6;
   g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(u * 4, u * 4, bw, bh);
@@ -56,7 +61,8 @@ export async function buildExport(progress = () => { }) {
     'skala_samping_mm_per_px', 'skala_depan_mm_per_px', 'a4_px_samping', 'a4_px_depan',
     'roll_samping', 'pitch_samping', 'roll_depan', 'pitch_depan', 'siap_otomatis_samping', 'siap_otomatis_depan',
     'ketajaman_samping', 'ketajaman_depan', 'foto_ulang', 'durasi_foto_detik', 'durasi_tandai_samping_detik', 'durasi_tandai_depan_detik',
-    'titik_perkiraan', 'titik_digeser'];
+    'titik_perkiraan', 'titik_digeser',
+    ...DIMS.filter(d => DEPTH_DIMS.includes(d.key)).map(d => `d${d.d}_${d.key}_dikoreksi_mm`), 'jarak_kamera_samping_m', 'jarak_kamera_depan_m', 'kertas_depan_di'];
   const rows = [head], ptRows = [['kode', 'foto', 'titik', 'nama', 'x_otomatis', 'y_otomatis', 'sumber_otomatis', 'x_akhir', 'y_akhir', 'sumber_akhir', 'geser_px']];
   const meta = [];
   let i = 0;
@@ -64,6 +70,7 @@ export async function buildExport(progress = () => { }) {
     const s = byId[`${p.code}_side`], f = byId[`${p.code}_front`];
     const rs = s ? computeDims('side', s.points, dimOpts(s)) : null, rf = f ? computeDims('front', f.points, dimOpts(f)) : null;
     const dims = { ...(rs?.dims || {}), ...(rf?.dims || {}) };
+    const cor = pairCorrected(s, f).dims, distOf = ph => ph?.meta?.settings?.distance_set ? ph.meta.settings.distance_m : null;
     let est = 0, moved = 0;
     for (const ph of [s, f]) {
       if (!ph) continue;
@@ -84,13 +91,14 @@ export async function buildExport(progress = () => { }) {
       rs?.scale ? +rs.scale.a4px.toFixed(1) : null, rf?.scale ? +rf.scale.a4px.toFixed(1) : null,
       s?.meta?.roll ?? null, s?.meta?.pitch ?? null, f?.meta?.roll ?? null, f?.meta?.pitch ?? null,
       s ? (s.meta?.ready ? 1 : 0) : null, f ? (f.meta?.ready ? 1 : 0) : null, s?.sharp ?? null, f?.sharp ?? null,
-      p.retakes || 0, dur, s?.editSeconds ?? null, f?.editSeconds ?? null, est, moved]);
+      p.retakes || 0, dur, s?.editSeconds ?? null, f?.editSeconds ?? null, est, moved,
+      ...DIMS.filter(d => DEPTH_DIMS.includes(d.key)).map(d => cor?.[d.key] ?? null), distOf(s), distOf(f), f?.auto?.info?.a4_limb ?? null]);
     for (const ph of [s, f]) {
       if (!ph) continue;
       const nm = `${p.code}_${ph.view === 'side' ? 'samping' : 'depan'}`;
       zip.file(`foto_asli/${nm}.jpg`, ph.blob);
       progress(`Menggambar ${nm}…`, ++i / Math.max(1, parts.length * 2));
-      zip.file(`foto_ditandai/${nm}_ditandai.jpg`, await renderAnnotated(ph));
+      zip.file(`foto_ditandai/${nm}_ditandai.jpg`, await renderAnnotated(ph, cor));
       const { blob, ...rest } = ph;
       meta.push(rest);
     }
@@ -127,6 +135,8 @@ export async function buildExport(progress = () => { }) {
   zip.file('BACA.txt', [
     'Ekspor AntroForm3',
     'data_ukuran.csv           : satu baris per peserta, 13 dimensi (mm), skala, kedataran, waktu',
+    '                            kolom *_dikoreksi_mm: 4 dimensi (2, 3, 8, 9) dengan koreksi jarak; kosong bila datanya belum lengkap',
+    '                            tinggi bahu duduk (7) dan biakromial (11) memakai perkiraan letak akromion, tanpa stiker',
     'data_ukuran_excel_id.csv  : sama, pemisah titik koma dan koma desimal (Excel bahasa Indonesia)',
     'titik.csv                 : posisi setiap titik (otomatis dan akhir), dalam piksel foto asli',
     'uji_dinding.csv           : uji tiga kertas di dinding dan jarak dua titik (bila ada); fotonya di uji_dinding/',

@@ -1,5 +1,5 @@
 // Service worker: menyimpan semua berkas aplikasi agar berjalan tanpa jaringan.
-const CACHE = 'af3-v0.3.0';
+const CACHE = 'af3-v0.4.0';
 const CORE = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/db.js', './js/level.js', './js/pose.js', './js/camera.js', './js/detect.js',

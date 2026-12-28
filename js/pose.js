@@ -1,5 +1,5 @@
 // MediaPipe Pose Landmarker (berkas lokal di vendor/, berjalan di HP tanpa jaringan).
-// Dipakai untuk: (1) pemeriksaan siap foto, (2) mengenali stiker dan siluet tubuh. BUKAN untuk mengukur.
+// Dipakai untuk: (1) pemeriksaan siap foto, (2) letak awal titik ukur dan siluet tubuh. Titiknya diperiksa dan digeser sendiri sebelum dipakai mengukur.
 let lmk = null, mode = null, loading = null;
 const base = new URL('../vendor/', import.meta.url).href;
 
