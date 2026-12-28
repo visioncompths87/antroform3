@@ -6,8 +6,9 @@ import { openEditor } from './editor.js';
 import { DIMS, computeDims } from './dims.js';
 import { buildExport, dimOpts } from './export.js';
 import { wallPages } from './wall.js';
+import { depthPages } from './depth.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const view = document.getElementById('view'), titleEl = document.getElementById('title'), backBtn = document.getElementById('back');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const VNAME = { side: 'samping', front: 'depan' };
@@ -127,6 +128,7 @@ async function pageHome() {
       return `<div class="item" data-code="${esc(p.code)}"><span class="code">${esc(p.code)}</span><span class="grow">${chip(s, 'Samping')}${chip(f, 'Depan')}</span><span>›</span></div>`;
     }).join('') || '<div class="muted">Belum ada peserta.</div>'}</div>
     <button class="btn sec block" id="go-wall" style="margin-bottom:8px">▤ Uji dinding (3 kertas, ukur 2 titik)</button>
+    <button class="btn sec block" id="go-depth" style="margin-bottom:8px">▥ Uji kedalaman (8 kertas A–H)</button>
     <div class="row"><button class="btn sec grow" id="go-set">⚙ Pengaturan</button><button class="btn grow" id="go-exp">⇩ Ekspor</button></div>
     <p class="muted small">Chip oranye = sudah difoto, belum diperiksa. Hijau = titik sudah diperiksa dan disimpan. Versi ${VERSION}.</p>`;
   view.querySelectorAll('.item[data-code]').forEach(el => el.onclick = () => location.hash = '#/p/' + encodeURIComponent(el.dataset.code));
@@ -138,6 +140,7 @@ async function pageHome() {
     location.hash = '#/p/' + code;
   };
   document.getElementById('go-wall').onclick = () => location.hash = '#/wall';
+  document.getElementById('go-depth').onclick = () => location.hash = '#/depth';
   document.getElementById('go-set').onclick = () => location.hash = '#/set';
   document.getElementById('go-exp').onclick = () => location.hash = '#/exp';
 }
@@ -260,9 +263,9 @@ async function pageSettings() {
   document.getElementById('cal-reset').onclick = async () => { await setSetting('roll_offset', 0); await setSetting('pitch_offset', 0); setOffset({ roll: 0, pitch: 0 }); toast('Koreksi dinolkan'); pageSettings(); };
   document.getElementById('persist').onclick = async () => { const ok = await requestPersist(); toast(ok ? 'Penyimpanan permanen aktif' : 'Browser menolak; instal aplikasi lalu coba lagi'); pageSettings(); };
   document.getElementById('wipe').onclick = async () => {
-    if (!confirm('Hapus SEMUA peserta, foto, dan uji dinding di HP ini? Pastikan sudah diekspor. Tidak bisa dibatalkan.')) return;
+    if (!confirm('Hapus SEMUA peserta, foto, uji dinding, dan uji kedalaman di HP ini? Pastikan sudah diekspor. Tidak bisa dibatalkan.')) return;
     if (prompt('Ketik HAPUS untuk melanjutkan') !== 'HAPUS') return;
-    await db.clear('photos'); await db.clear('participants'); await db.clear('wall'); toast('Semua data dihapus'); location.hash = '#/';
+    await db.clear('photos'); await db.clear('participants'); await db.clear('wall'); await db.clear('depth'); toast('Semua data dihapus'); location.hash = '#/';
   };
 }
 
@@ -294,12 +297,15 @@ async function pageExport() {
 }
 
 const wall = wallPages({ view, setTitle, toast, busy, loadBitmap, rotateBlob });
+const depth = depthPages({ view, setTitle, toast, busy, loadBitmap, rotateBlob, esc });
 async function route() {
   const h = location.hash || '#/';
   const m = h.match(/^#\/p\/(.+)$/);
   if (m) return pageParticipant(decodeURIComponent(m[1]));
   if (h === '#/wall') return wall.list();
   if (h.startsWith('#/wall/')) return wall.detail(h.slice(7));
+  if (h === '#/depth') return depth.list();
+  if (h.startsWith('#/depth/')) return depth.detail(h.slice(8));
   if (h === '#/set') return pageSettings();
   if (h === '#/exp') return pageExport();
   return pageHome();
@@ -308,7 +314,11 @@ addEventListener('hashchange', route);
 
 (async () => {
   const s = await settings(); setOffset({ roll: s.roll_offset, pitch: s.pitch_offset });
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const old = navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (old) toast('Versi baru sudah siap. Tutup aplikasi, lalu buka lagi.', 8000); });
+    navigator.serviceWorker.register('sw.js').catch(() => { });
+  }
   requestPersist();
   route();
 })();

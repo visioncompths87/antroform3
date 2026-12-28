@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { DIMS, POINTS, computeDims } from './dims.js';
 import { drawOverlay } from './editor.js';
 import { renderWall, wallRows } from './wall.js';
+import { renderMarked, depthTables } from './depth.js';
 
 export const dimOpts = ph => ({ refMarkerMm: ph?.meta?.settings?.ref_marker_mm ?? 25 });
 let jszipP = null;
@@ -104,16 +105,32 @@ export async function buildExport(progress = () => { }) {
     zip.file('uji_dinding.csv', '﻿' + toCSV(wallRows(walls)));
     zip.file('uji_dinding_excel_id.csv', '﻿' + toCSV(wallRows(walls), ';', true));
   }
+  const depth = await db.all('depth'), depthMeta = [];
+  for (const { blob, ...rest } of depth) {
+    depthMeta.push(rest);
+    if (!blob) continue;
+    const nm = `uji_kedalaman/${rest.uji}_${rest.type === 'dua' ? 'tangan_kaki' : '8kertas'}_${rest.id}`;
+    zip.file(`${nm}.jpg`, blob);
+    zip.file(`${nm}_ditandai.jpg`, await renderMarked({ blob, ...rest }));
+  }
+  if (depth.length) {
+    const t = depthTables(depth);
+    for (const [nm, rows] of [['uji_kedalaman_model', t.model], ['uji_kedalaman_piksel', t.px], ['uji_kedalaman_tangan_kaki', t.pair]]) {
+      zip.file(`${nm}.csv`, '﻿' + toCSV(rows));
+      zip.file(`${nm}_excel_id.csv`, '﻿' + toCSV(rows, ';', true));
+    }
+  }
   zip.file('data_ukuran.csv', '﻿' + toCSV(rows));
   zip.file('data_ukuran_excel_id.csv', '﻿' + toCSV(rows, ';', true));
   zip.file('titik.csv', '﻿' + toCSV(ptRows));
-  zip.file('metadata.json', JSON.stringify({ app: 'AntroForm3', exported: new Date().toISOString(), participants: parts, photos: meta, wall: wallMeta, settings }, null, 1));
+  zip.file('metadata.json', JSON.stringify({ app: 'AntroForm3', exported: new Date().toISOString(), participants: parts, photos: meta, wall: wallMeta, depth: depthMeta, settings }, null, 1));
   zip.file('BACA.txt', [
     'Ekspor AntroForm3',
     'data_ukuran.csv           : satu baris per peserta, 13 dimensi (mm), skala, kedataran, waktu',
     'data_ukuran_excel_id.csv  : sama, pemisah titik koma dan koma desimal (Excel bahasa Indonesia)',
     'titik.csv                 : posisi setiap titik (otomatis dan akhir), dalam piksel foto asli',
     'uji_dinding.csv           : uji tiga kertas di dinding dan jarak dua titik (bila ada); fotonya di uji_dinding/',
+    'uji_kedalaman_*.csv       : uji 8 kertas: model, piksel tiap foto, dan beda kedalaman tangan-kaki (bila ada)',
     'foto_asli/                : foto tanpa tanda',
     'foto_ditandai/            : foto dengan titik, garis acuan, dan hasil ukur',
     'metadata.json             : semua catatan (sensor, deteksi, pengaturan)',

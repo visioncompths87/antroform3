@@ -1,5 +1,5 @@
 // Penyimpanan lokal di HP (IndexedDB). Tidak ada data yang dikirim ke internet.
-const NAME = 'antroform3', VER = 2;
+const NAME = 'antroform3', VER = 3;
 let dbp = null;
 
 function open() {
@@ -10,9 +10,11 @@ function open() {
       if (!d.objectStoreNames.contains('participants')) d.createObjectStore('participants', { keyPath: 'code' });
       if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('wall')) d.createObjectStore('wall', { keyPath: 'id' }); // uji dinding (versi 2)
+      if (!d.objectStoreNames.contains('depth')) d.createObjectStore('depth', { keyPath: 'id' }); // uji kedalaman (versi 3)
       if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv', { keyPath: 'k' });
     };
-    r.onsuccess = () => res(r.result);
+    r.onblocked = () => alert('AntroForm versi lama masih terbuka di tab lain. Tutup semua tab AntroForm, lalu buka lagi. Data tidak hilang.');
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
     r.onerror = () => rej(r.error);
   });
   return dbp;
