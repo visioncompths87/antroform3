@@ -50,7 +50,8 @@ export function drawPoints(g, defs, pts, u, opt = {}) {
 }
 
 /**
- * custom (opsional, dipakai uji dinding): { defs, draw(g, pts, u, opt), panel(pts) => html }.
+ * custom (opsional, dipakai uji dinding dan uji kedalaman): { defs, draw(g, pts, u, opt), panel(pts) => html }.
+ * Tambahan bila perlu: snap(id, titik, jangkauan) menempelkan ketukan ke tepi; redetectText; noRedetect.
  * Dengan custom, titik boleh belum ada: ketuk tombol titik, lalu ketuk letaknya di foto.
  */
 export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, custom = null }) {
@@ -93,6 +94,7 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
     function customPanel() {
       root.querySelector('.panel').innerHTML = custom.panel(pts);
       root.querySelectorAll('[data-p]').forEach(b => { b.className = b.dataset.p === armed ? 'arm' : pts[b.dataset.p] ? 'done' : ''; });
+      root.querySelector('.pick .arm')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     }
     function panel() {
       if (custom) return customPanel();
@@ -178,7 +180,8 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
       ptrs.delete(e.pointerId);
       if (mode === 'drag') panel();
       if (mode === 'pan' && armed && e.type === 'pointerup' && Math.hypot(e.offsetX - grab.sx, e.offsetY - grab.sy) < 8) {
-        pts[armed] = { ...toImg(grab.sx, grab.sy), src: 'manual' }; sel = armed; armed = nextMissing(); panel();
+        const q = toImg(grab.sx, grab.sy);
+        pts[armed] = { ...(custom.snap ? custom.snap(armed, q, 14 / s) : q), src: 'manual' }; sel = armed; armed = nextMissing(); panel();
       }
       if (ptrs.size === 0) { mode = null; showLoupe(null); }
       dirty = true;
@@ -197,12 +200,13 @@ export function openEditor({ bmp, view, points, title, onRedetect, opts = {}, cu
     $('lab').onclick = () => { labels = !labels; dirty = true; };
     $('re').onclick = async () => {
       if (!onRedetect) return;
-      if (!confirm(custom ? 'Cari ulang tepi ketiga kertas? Titik 1 dan 2 tidak berubah.' : 'Deteksi ulang akan mengganti semua titik. Lanjutkan?')) return;
+      if (!confirm(custom ? custom.redetectText ?? 'Cari ulang tepi ketiga kertas? Titik 1 dan 2 tidak berubah.' : 'Deteksi ulang akan mengganti semua titik. Lanjutkan?')) return;
       msg.textContent = 'Mendeteksi…';
       pts = await onRedetect(pts); if (custom) armed = nextMissing(); panel(); dirty = true;
     };
     root.querySelectorAll('[data-p]').forEach(b => { b.onclick = () => { armed = armed === b.dataset.p ? null : b.dataset.p; panel(); dirty = true; }; });
     if (custom) armed = nextMissing();
+    if (custom?.noRedetect) $('re').classList.add('hide');
     const close = saved => { root.remove(); ro.disconnect(); resolve({ saved, points: pts, seconds: Math.round((performance.now() - t0) / 1000) }); };
     $('cancel').onclick = () => close(false);
     $('save').onclick = () => close(true);

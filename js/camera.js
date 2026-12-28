@@ -11,11 +11,11 @@ function beep(f = 880, ms = 120) {
 }
 
 /**
- * @param {{view:'side'|'front'|'wall', title:string, limit:number, strict:boolean}} o
+ * @param {{view:'side'|'front'|'wall'|'depth', title:string, guide?:string, limit:number, strict:boolean}} o
  * @returns {Promise<null|{blob:Blob, meta:Object}>}
  */
 export function openCamera(o) {
-  const wall = o.view === 'wall'; // uji dinding: tanpa model pose, rana selalu memakai hitung mundur
+  const wall = o.view === 'wall' || o.view === 'depth'; // uji dinding dan uji kedalaman: tanpa model pose, rana selalu memakai hitung mundur
   return new Promise(resolve => {
     const root = document.createElement('div'); root.className = 'cam';
     root.innerHTML = `
@@ -88,7 +88,7 @@ export function openCamera(o) {
       g.beginPath(); g.moveTo(r.x + r.w / 2, r.y); g.lineTo(r.x + r.w / 2, r.y + r.h);
       if (wall) { g.moveTo(r.x, r.y + r.h / 2); g.lineTo(r.x + r.w, r.y + r.h / 2); }
       g.stroke(); g.setLineDash([]);
-      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '12px sans-serif'; g.fillText(wall ? 'silang → tengah kertas tengah' : 'garis tengah → titik tengah bangku', r.x + r.w / 2 + 6, r.y + 16);
+      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '12px sans-serif'; g.fillText(wall ? (o.guide || 'silang → tengah kertas tengah') : 'garis tengah → titik tengah bangku', r.x + r.w / 2 + 6, r.y + 16);
       if (!lm) return;
       g.strokeStyle = ok ? '#66bb6a' : '#ffa726'; g.lineWidth = 3;
       for (const [a, b] of CONNECTIONS) {

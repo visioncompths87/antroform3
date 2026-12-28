@@ -10,7 +10,7 @@ function minChannel(img) {
   for (let i = 0, p = 0; i < out.length; i++, p += 4) out[i] = Math.min(d[p], d[p + 1], d[p + 2]);
   return out;
 }
-function pixels(bmp, sx, sy, sw, sh, w, h) {
+export function pixels(bmp, sx, sy, sw, sh, w, h) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
@@ -19,22 +19,22 @@ function pixels(bmp, sx, sy, sw, sh, w, h) {
 }
 
 /** Bidang terang berbentuk A4 tegak, dicari pada banyak ambang karena pencahayaan dinding tidak rata. */
-function candidates(gray, w, h) {
+export function candidates(gray, w, h, { minArea = 0.0004, limit = 14, shape = r => Math.abs(r / RATIO - 1) } = {}) {
   const list = [], mask = new Uint8Array(w * h);
   for (let th = 88; th <= 248; th += 8) {
     for (let i = 0; i < mask.length; i++) mask[i] = gray[i] >= th ? 1 : 0;
-    for (const c of components(mask, w, h, 0.0004 * w * h, 0.08 * w * h)) {
+    for (const c of components(mask, w, h, minArea * w * h, 0.08 * w * h)) {
       const bw = c.maxx - c.minx + 1, bh = c.maxy - c.miny + 1;
       if (c.minx === 0 || c.miny === 0 || c.maxx === w - 1 || c.maxy === h - 1) continue; // terpotong
       const L = Math.sqrt(12 * c.vyy), W = Math.sqrt(12 * c.vxx);
-      const err = Math.abs(L / W / RATIO - 1), fill = c.area / (bw * bh);
+      const err = shape(L / W), fill = c.area / (bw * bh);
       if (err > 0.1 || fill < 0.85) continue;
       const q = { cx: c.cx, cy: c.cy, L, W, lean: c.vxy / c.vyy, score: err + (1 - fill) };
       const same = list.findIndex(o => Math.hypot(o.cx - q.cx, o.cy - q.cy) < 0.2 * L);
       if (same < 0) list.push(q); else if (q.score < list[same].score) list[same] = q;
     }
   }
-  return list.sort((a, b) => a.score - b.score).slice(0, 14).sort((a, b) => a.cy - b.cy);
+  return list.sort((a, b) => a.score - b.score).slice(0, limit).sort((a, b) => a.cy - b.cy);
 }
 
 /** Tiga bidang yang ukurannya mirip dan tersusun dari atas ke bawah. */
@@ -67,7 +67,7 @@ function fitLine(ps) {
 }
 
 /** Baca keempat tepi pada foto ukuran penuh; hasilnya titik tengah tepi atas dan tepi bawah. */
-function refine(bmp, q, k) {
+export function refine(bmp, q, k) {
   const cx = q.cx / k, cy = q.cy / k, L = q.L / k, W = q.W / k;
   const R = Math.max(5, 0.05 * L), pad = R + 4 + Math.abs(q.lean) * L;
   const x0 = Math.max(0, Math.floor(cx - W / 2 - pad)), y0 = Math.max(0, Math.floor(cy - L / 2 - pad));
@@ -114,11 +114,16 @@ function refine(bmp, q, k) {
   return [mid(t), mid(b)];
 }
 
-/** @returns {{points:Object, found:number}} titik tepi kertas dalam piksel foto asli */
-export function detectWall(bmp) {
+/** Foto diperkecil untuk mencari kertas; k = perbandingan terhadap foto asli. */
+export function workGray(bmp) {
   const k = Math.min(1, WORK_MAX / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
-  const t = bestTriple(candidates(pixels(bmp, 0, 0, bmp.width, bmp.height, w, h), w, h));
+  return { gray: pixels(bmp, 0, 0, bmp.width, bmp.height, w, h), w, h, k };
+}
+
+/** @returns {{points:Object, found:number}} titik tepi kertas dalam piksel foto asli */
+export function detectWall(bmp) {
+  const { gray, w, h, k } = workGray(bmp), t = bestTriple(candidates(gray, w, h));
   const points = {}; let found = 0;
   if (t) PAPERS.forEach((p, i) => {
     const e = refine(bmp, t[i], k);

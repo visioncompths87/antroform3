@@ -15,4 +15,7 @@ Fitur versi 0.1:
 Tambahan versi 0.2.0:
 - Uji dinding: foto tiga kertas A4 tegak (atas, tengah, bawah), bandingkan mm per piksel, dan ukur jarak dua titik di dinding.
 
+Tambahan versi 0.3.0:
+- Uji kedalaman: 8 kertas A4 segaris (A sampai H) dengan jarak isian manual, model jarak = K / piksel, dan beda kedalaman kertas tangan-kaki.
+
 Pustaka pihak ketiga (lisensi di folder `vendor/`): MediaPipe Tasks Vision (Apache-2.0), JSZip (MIT/GPLv3).

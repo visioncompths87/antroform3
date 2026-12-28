@@ -82,3 +82,6 @@ table.dims td.n { text-align: right; font-variant-numeric: tabular-nums; font-we
 .ed .pick button { flex: none; border: 1px solid #667; border-radius: 99px; background: #2a3038; color: #dde; padding: 7px 11px; font-size: 13px; }
 .ed .pick button.done { background: #e3f2e5; color: var(--ok); }
 .ed .pick button.arm { background: #ffeb3b; color: #111; font-weight: 700; }
+.grid8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 6px; }
+.grid8 label { font-size: 12px; color: var(--muted); }
+.grid8 input { padding: 9px 6px; }
