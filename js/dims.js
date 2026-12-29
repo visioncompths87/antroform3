@@ -3,38 +3,45 @@
 
 export const A4_MM = 297;
 
-// Titik per jenis foto. src menentukan cara deteksi otomatis.
+// Titik per jenis foto. Tidak ada stiker di badan: letak awal dari pose dan siluet, lalu diperiksa di layar penandaan.
+// Id tetap sama dengan versi lama supaya data lama tetap terbaca. depth = hanya untuk membaca jarak titik ke kamera
+// samping (koreksi jarak), tidak ikut diukur, dan boleh tidak ada pada foto lama.
 export const POINTS = {
   side: [
-    { id: 'A4a', name: 'Ujung atas kertas A4', kind: 'a4' },
-    { id: 'A4b', name: 'Ujung bawah kertas A4', kind: 'a4' },
-    { id: 'FL1', name: 'Lantai (penanda biru 1)', kind: 'ref' },
-    { id: 'FL2', name: 'Lantai (penanda biru 2)', kind: 'ref' },
-    { id: 'SD1', name: 'Dudukan (penanda biru 1)', kind: 'ref' },
-    { id: 'SD2', name: 'Dudukan (penanda biru 2)', kind: 'ref' },
-    { id: 'S1', name: 'S1 Akromion kanan', kind: 'sticker' },
-    { id: 'S3', name: 'S3 Bawah siku kanan', kind: 'sticker' },
-    { id: 'S6', name: 'S6 Puncak lutut kanan', kind: 'sticker' },
-    { id: 'S7', name: 'S7 Depan lutut kanan', kind: 'sticker' },
-    { id: 'S8', name: 'S8 Sisi lutut, setinggi lipatan popliteal', kind: 'sticker' },
-    { id: 'S9', name: 'S9 Puncak paha kanan', kind: 'sticker' },
-    { id: 'EYE', name: 'Sudut luar mata', kind: 'pose' },
-    { id: 'VTX', name: 'Puncak kepala', kind: 'silhouette' },
-    { id: 'BUT', name: 'Bokong terbelakang', kind: 'silhouette' },
+    { id: 'A4a', label: 'Kertas atas', name: 'Ujung atas kertas di kaki' },
+    { id: 'A4b', label: 'Kertas bawah', name: 'Ujung bawah kertas di kaki' },
+    { id: 'FL1', label: 'Lantai 1', name: 'Lantai (penanda biru 1)' },
+    { id: 'FL2', label: 'Lantai 2', name: 'Lantai (penanda biru 2)' },
+    { id: 'SD1', label: 'Bangku 1', name: 'Dudukan (penanda biru 1)' },
+    { id: 'SD2', label: 'Bangku 2', name: 'Dudukan (penanda biru 2)' },
+    { id: 'S8', label: 'Popliteal', name: 'Lipatan belakang lutut kanan' },
+    { id: 'S7', label: 'Depan lutut', name: 'Titik terdepan lutut kanan' },
+    { id: 'S6', label: 'Atas lutut', name: 'Puncak lutut kanan' },
+    { id: 'S9', label: 'Paha', name: 'Titik tertinggi paha kanan' },
+    { id: 'BUT', label: 'Bokong', name: 'Bokong terbelakang' },
+    { id: 'S3', label: 'Siku', name: 'Bawah siku kanan' },
+    { id: 'S1', label: 'Bahu', name: 'Akromion kanan (ujung tulang bahu)' },
+    { id: 'EYE', label: 'Mata', name: 'Sudut luar mata' },
+    { id: 'VTX', label: 'Kepala', name: 'Puncak kepala' },
   ],
   front: [
-    { id: 'A4a', name: 'Ujung atas kertas A4', kind: 'a4' },
-    { id: 'A4b', name: 'Ujung bawah kertas A4', kind: 'a4' },
-    { id: 'S1', name: 'S1 Akromion kanan', kind: 'sticker' },
-    { id: 'S2', name: 'S2 Akromion kiri', kind: 'sticker' },
-    { id: 'S4', name: 'S4 Sisi luar siku kanan', kind: 'sticker' },
-    { id: 'S5', name: 'S5 Sisi luar siku kiri', kind: 'sticker' },
-    { id: 'HPR', name: 'Sisi pinggul kanan', kind: 'silhouette' },
-    { id: 'HPL', name: 'Sisi pinggul kiri', kind: 'silhouette' },
-    { id: 'DLR', name: 'Sisi bahu (deltoid) kanan', kind: 'silhouette' },
-    { id: 'DLL', name: 'Sisi bahu (deltoid) kiri', kind: 'silhouette' },
+    { id: 'A4a', label: 'Kertas atas', name: 'Ujung atas kertas di lengan' },
+    { id: 'A4b', label: 'Kertas bawah', name: 'Ujung bawah kertas di lengan' },
+    { id: 'S1', label: 'Bahu ka', name: 'Akromion kanan (ujung tulang bahu)' },
+    { id: 'S2', label: 'Bahu ki', name: 'Akromion kiri (ujung tulang bahu)' },
+    { id: 'DLR', label: 'Lengan ka', name: 'Sisi terluar otot bahu kanan' },
+    { id: 'DLL', label: 'Lengan ki', name: 'Sisi terluar otot bahu kiri' },
+    { id: 'S4', label: 'Siku ka', name: 'Sisi luar siku kanan' },
+    { id: 'S5', label: 'Siku ki', name: 'Sisi luar siku kiri' },
+    { id: 'HPR', label: 'Pinggul ka', name: 'Sisi pinggul kanan' },
+    { id: 'HPL', label: 'Pinggul ki', name: 'Sisi pinggul kiri' },
+    { id: 'ZK', label: 'Kertas kaki', name: 'Tepi kertas di kaki kanan (untuk koreksi jarak)', depth: true },
+    { id: 'ZL', label: 'Lutut', name: 'Tengah lutut kanan (untuk koreksi jarak)', depth: true },
+    { id: 'ZM', label: 'Mata ka', name: 'Mata kanan (untuk koreksi jarak)', depth: true },
+    { id: 'ZP', label: 'Tengah kepala', name: 'Tengah kepala (untuk koreksi jarak)', depth: true },
   ],
 };
+export const labelOf = (view, id) => POINTS[view].find(d => d.id === id)?.label ?? id;
 
 // d = nomor dimensi (sama dengan gambar 13 dimensi)
 export const DIMS = [
@@ -97,4 +104,47 @@ export function computeDims(view, pts, opts = {}) {
     out[D.key] = mm == null ? null : Math.round(mm * 10) / 10;
   }
   return { dims: out, scale: s };
+}
+
+// ---------- koreksi jarak untuk 4 dimensi yang titiknya tidak sebidang dengan kertas kaki ----------
+export const DEPTH_DIMS = ['panjang_bokong_popliteal', 'panjang_bokong_lutut', 'tinggi_mata_duduk', 'tinggi_duduk'];
+// Tanpa stiker, letak akromion hanya perkiraan dari foto (tulangnya tidak terlihat).
+export const ACROMION_DIMS = ['tinggi_bahu_duduk', 'lebar_bahu_biakromial'];
+
+/**
+ * Skala di titik = skala kertas x (jarak titik ke kamera / jarak kertas ke kamera).
+ * Jarak kamera ke tengah bangku dari meteran; letak kiri-kanan titik (s) dibaca dari foto depan, letak depan-belakang (d)
+ * dari foto samping. Anggapan: kedua kamera mengarah ke tengah bangku, HP datar, dan penanda lantai serta bangku
+ * sebidang dengan kertas kaki.
+ * @param side,front {points,w,h,distance} distance dalam mm (null bila belum diisi)
+ * @returns {{dims:Object|null, reason:string|null, s:Object}} dims: mm terkoreksi untuk DEPTH_DIMS
+ */
+export function correctedDims(side, front, opts = {}) {
+  const no = reason => ({ dims: null, reason });
+  if (!side || !front) return no('perlu foto samping dan foto depan');
+  if (!(side.distance > 0) || !(front.distance > 0)) return no('jarak kamera belum diisi');
+  const A = side.points, B = front.points, raw = computeDims('side', A, opts), kA = raw.scale?.k, kB = scaleMmPerPx(B)?.k;
+  if (!kA || !kB) return no('kertas belum ditandai di kedua foto');
+  if (!['ZK', 'ZL', 'ZM', 'ZP', 'HPR', 'HPL'].every(i => ok(B[i])) || !['BUT', 'S1', 'S7', 'S8', 'EYE', 'VTX'].every(i => ok(A[i]))) return no('titik jarak belum ada; buka Periksa titik foto depan, lalu Deteksi ulang');
+  if (['A4a', 'A4b', 'ZK', 'ZL', 'ZM', 'ZP'].some(i => B[i].src === 'perkiraan') || A.A4a.src === 'perkiraan' || A.A4b.src === 'perkiraan') return no('kertas atau titik jarak masih perkiraan; periksa dulu');
+  const f = Math.sign(A.S7.x - A.BUT.x) || 1;
+  const d = p => f * (p.x - side.w / 2) * kA; // mm ke depan dari tengah bangku
+  const dArm = d(A.S1); // kertas lengan sejajar bahu
+  // mm ke kanan peserta (kiri gambar foto depan); benda yang lebih dekat ke kamera depan tampak lebih besar
+  const sOf = (x, dp) => (front.w / 2 - x) * kB * (front.distance - dp) / (front.distance - dArm);
+  const s = {
+    kertas: sOf(B.ZK.x, d({ x: (A.A4a.x + A.A4b.x) / 2 })),
+    lutut: sOf(B.ZL.x, d(A.S7)), mata: sOf(B.ZM.x, d(A.EYE)), kepala: sOf(B.ZP.x, d(A.VTX)),
+    bokong: sOf((B.HPR.x + (B.HPR.x + B.HPL.x) / 2) / 2, dArm), // tengah belahan bokong kanan
+  };
+  const r = k => (side.distance - s[k]) / (side.distance - s.kertas); // perbandingan jarak titik dan kertas
+  // selisih ukuran = jarak titik dari tengah foto (tempat sumbu kamera) x (r - 1)
+  const up = p => (side.h / 2 - p.y) * kA, D = raw.dims, dims = {};
+  const add = (key, v) => { dims[key] = D[key] == null ? null : Math.round((D[key] + v) * 10) / 10; };
+  const but = d(A.BUT) * (r('bokong') - 1);
+  add('panjang_bokong_popliteal', d(A.S8) * (r('lutut') - 1) - but);
+  add('panjang_bokong_lutut', d(A.S7) * (r('lutut') - 1) - but);
+  add('tinggi_mata_duduk', up(A.EYE) * (r('mata') - 1));
+  add('tinggi_duduk', up(A.VTX) * (r('kepala') - 1));
+  return { dims, reason: null, s };
 }

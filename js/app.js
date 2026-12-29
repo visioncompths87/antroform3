@@ -3,14 +3,15 @@ import { setOffset, startLevel, onLevel, sampleRaw, state as levelState } from '
 import { openCamera } from './camera.js';
 import { autoDetect, sharpness } from './detect.js';
 import { openEditor } from './editor.js';
-import { DIMS, computeDims } from './dims.js';
-import { buildExport, dimOpts } from './export.js';
+import { DIMS, DEPTH_DIMS, ACROMION_DIMS, computeDims } from './dims.js';
+import { buildExport, dimOpts, pairCorrected } from './export.js';
 import { wallPages } from './wall.js';
 import { depthPages } from './depth.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const view = document.getElementById('view'), titleEl = document.getElementById('title'), backBtn = document.getElementById('back');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = v => v == null ? '–' : v.toFixed(1);
 const VNAME = { side: 'samping', front: 'depan' };
 
 function toast(t, ms = 2500) {
@@ -46,7 +47,7 @@ async function analyzePhoto(code, v, blob, meta, extra = {}) {
     }
     b.set('Menilai ketajaman…');
     const sharp = sharpness(bmp);
-    b.set('Mendeteksi stiker, kertas A4, dan siluet…');
+    b.set('Mencari kertas A4, siluet, dan titik ukur…');
     const auto = await autoDetect(bmp, v);
     bmp.close?.();
     return { id: `${code}_${v}`, code, view: v, blob, w: auto.info.w, h: auto.info.h, meta, sharp, auto, points: auto.points, edited: false, editSeconds: null, created: new Date().toISOString(), ...extra };
@@ -60,17 +61,17 @@ async function savePhoto(rec, countRetake = true) {
 async function processPhoto(code, v, blob, meta, extra = {}) {
   const rec = await analyzePhoto(code, v, blob, meta, extra); await savePhoto(rec); return rec;
 }
-const EXPECT = { side: { yellow: 6, blue: 4 }, front: { yellow: 4, blue: 0 } };
+const EXPECT_BLUE = 4, LIMB = { side: 'kaki', front: 'lengan' };
 function confirmPreview(rec) {
   return new Promise(res => {
-    const url = URL.createObjectURL(rec.blob), d = document.createElement('div'), i = rec.auto.info, e = EXPECT[rec.view];
+    const url = URL.createObjectURL(rec.blob), d = document.createElement('div'), i = rec.auto.info;
     const est = Object.values(rec.points).filter(q => q.src === 'perkiraan').length;
     const mark = (n, m) => n >= m ? `<b style="color:#2e7d32">${n}/${m} ✓</b>` : `<b style="color:#c62828">${n}/${m}</b>`;
     d.className = 'ed';
     d.innerHTML = `<div class="cv" style="display:flex;align-items:center;justify-content:center"><img src="${url}" style="max-width:100%;max-height:100%"></div>
-      <div class="panel small">Stiker kuning ${mark(i.yellow, e.yellow)}${e.blue ? ` · penanda biru ${mark(i.blue, e.blue)}` : ''} · kertas A4 ${i.a4 ? '<b style="color:#2e7d32">✓</b>' : '<b style="color:#c62828">✗</b>'}
+      <div class="panel small">Kertas di ${LIMB[rec.view]} ${i.a4 ? '<b style="color:#2e7d32">✓</b>' : '<b style="color:#c62828">✗ tidak terbaca</b>'}${rec.view === 'side' ? ` · penanda biru ${mark(i.blue, EXPECT_BLUE)}` : ''}
       · pose ${i.pose ? '✓' : '✗'} · ketajaman ${rec.sharp} · roll ${rec.meta.roll ?? '–'}° pitch ${rec.meta.pitch ?? '–'}°<br>
-      ${est ? `<b style="color:#ef6c00">${est} titik berupa perkiraan.</b> Bila stiker atau kertas tertutup, sebaiknya foto ulang.` : 'Semua titik terdeteksi.'}</div>
+      ${est ? `<b style="color:#ef6c00">${est} titik berupa perkiraan.</b> Bisa digeser nanti di Periksa titik. Foto ulang hanya bila kertas, penanda biru, atau tepi tubuh tertutup.` : 'Letak awal semua titik terbaca. Periksa dulu sebelum dipakai.'}</div>
       <div class="tools"><button class="btn bad" data-a="no">Ulang</button><span class="grow"></span><button class="btn ok" data-a="yes">Pakai foto ini</button></div>`;
     document.body.appendChild(d);
     const end = v => { URL.revokeObjectURL(url); d.remove(); res(v); };
@@ -79,13 +80,13 @@ function confirmPreview(rec) {
   });
 }
 async function takePhoto(code, v) {
-  const s = await settings();
+  const s = await settings(), distSet = (await getSetting('distance_m', null)) != null; // jarak bawaan 4 m bukan hasil meteran
   const p = await db.get('participants', code);
   if (!p.times?.photoStart) { p.times = { ...(p.times || {}), photoStart: new Date().toISOString() }; await db.put('participants', p); }
   for (; ;) {
     const r = await openCamera({ view: v, title: `${code} – foto ${VNAME[v]}`, limit: s.level_limit_deg, strict: s.strict_pose });
     if (!r) return false;
-    r.meta.settings = { distance_m: s.distance_m, cam_height_mm: s.cam_height_mm, phone_model: s.phone_model, lens_note: s.lens_note, roll_offset: s.roll_offset, pitch_offset: s.pitch_offset, ref_marker_mm: s.ref_marker_mm };
+    r.meta.settings = { distance_m: s.distance_m, distance_set: distSet, cam_height_mm: s.cam_height_mm, phone_model: s.phone_model, lens_note: s.lens_note, roll_offset: s.roll_offset, pitch_offset: s.pitch_offset, ref_marker_mm: s.ref_marker_mm };
     const rec = await analyzePhoto(code, v, r.blob, r.meta);
     if (await confirmPreview(rec)) {
       await savePhoto(rec);
@@ -98,9 +99,10 @@ async function takePhoto(code, v) {
 async function editPhoto(code, v) {
   const ph = await db.get('photos', `${code}_${v}`);
   if (!ph) return;
-  const bmp = await loadBitmap(ph.blob);
+  const bmp = await loadBitmap(ph.blob), front = v === 'side' ? await db.get('photos', `${code}_front`) : null;
   const r = await openEditor({
     bmp, view: v, points: ph.points, title: `${code} ${VNAME[v]}`, opts: dimOpts(ph),
+    corrected: pts => pairCorrected({ ...ph, points: pts }, front).dims,
     onRedetect: async () => { const a = await autoDetect(bmp, v); ph.auto = a; return a.points; },
   });
   if (r.saved) {
@@ -127,10 +129,11 @@ async function pageHome() {
       const chip = (ph, n) => `<span class="chip ${ph ? (ph.edited ? 'ok' : 'warn') : ''}">${n} ${ph ? (ph.edited ? '✓' : '•') : '–'}</span>`;
       return `<div class="item" data-code="${esc(p.code)}"><span class="code">${esc(p.code)}</span><span class="grow">${chip(s, 'Samping')}${chip(f, 'Depan')}</span><span>›</span></div>`;
     }).join('') || '<div class="muted">Belum ada peserta.</div>'}</div>
-    <button class="btn sec block" id="go-wall" style="margin-bottom:8px">▤ Uji dinding (3 kertas, ukur 2 titik)</button>
-    <button class="btn sec block" id="go-depth" style="margin-bottom:8px">▥ Uji kedalaman (8 kertas A–H)</button>
     <div class="row"><button class="btn sec grow" id="go-set">⚙ Pengaturan</button><button class="btn grow" id="go-exp">⇩ Ekspor</button></div>
-    <p class="muted small">Chip oranye = sudah difoto, belum diperiksa. Hijau = titik sudah diperiksa dan disimpan. Versi ${VERSION}.</p>`;
+    <p class="muted small">Chip oranye = sudah difoto, belum diperiksa. Hijau = titik sudah diperiksa dan disimpan. Versi ${VERSION}.</p>
+    <details class="small muted"><summary>Uji tambahan (tidak wajib)</summary>
+    <button class="btn sec block" id="go-wall" style="margin:8px 0">▤ Uji dinding (3 kertas, ukur 2 titik)</button>
+    <button class="btn sec block" id="go-depth">▥ Uji kedalaman (8 kertas A–H)</button></details>`;
   view.querySelectorAll('.item[data-code]').forEach(el => el.onclick = () => location.hash = '#/p/' + encodeURIComponent(el.dataset.code));
   document.getElementById('add').onclick = async () => {
     const code = document.getElementById('newcode').value.trim().toUpperCase().replace(/\s+/g, '');
@@ -153,13 +156,14 @@ async function pageParticipant(code) {
   const urls = [];
   const thumb = x => { if (!x) return '<div class="thumb"></div>'; const u = URL.createObjectURL(x.blob); urls.push(u); return `<img class="thumb" src="${u}">`; };
   const dims = { ...(ph.side ? computeDims('side', ph.side.points, dimOpts(ph.side)).dims : {}), ...(ph.front ? computeDims('front', ph.front.points, dimOpts(ph.front)).dims : {}) };
+  const cor = pairCorrected(ph.side, ph.front), dist = ['side', 'front'].map(v => ph[v]?.meta?.settings).find(m => m?.distance_set)?.distance_m ?? await getSetting('distance_m', null);
   const card = v => {
     const x = ph[v], i = x?.auto?.info;
     const est = x ? Object.values(x.points).filter(q => q.src === 'perkiraan').length : 0;
     return `<div class="card"><h2>Foto ${VNAME[v]}</h2><div class="row">${thumb(x)}<div class="grow small">
       ${x ? `roll ${x.meta?.roll ?? '–'}° · pitch ${x.meta?.pitch ?? '–'}° · ${x.meta?.ready ? 'siap otomatis ✓' : '<b style="color:#ef6c00">diambil manual</b>'}<br>
-      Ketajaman ${x.sharp} · stiker kuning ${i?.yellow ?? 0}${v === 'side' ? ` · biru ${i?.blue ?? 0}` : ''} · A4 ${i?.a4 ? '✓' : '✗'} · pose ${i?.pose ? '✓' : '✗'}<br>
-      ${est ? `<b style="color:#ef6c00">${est} titik perkiraan – periksa</b>` : 'Semua titik terdeteksi'} · ${x.edited ? '<b style="color:#2e7d32">sudah diperiksa</b>' : 'belum diperiksa'}` : 'Belum ada foto.'}
+      Ketajaman ${x.sharp} · kertas ${LIMB[v]} ${i?.a4 ? '✓' : '✗'}${v === 'side' ? ` · penanda biru ${i?.blue ?? 0}` : ''} · pose ${i?.pose ? '✓' : '✗'}<br>
+      ${est ? `<b style="color:#ef6c00">${est} titik perkiraan – periksa</b>` : 'Letak awal terbaca'} · ${x.edited ? '<b style="color:#2e7d32">sudah diperiksa</b>' : 'belum diperiksa'}` : 'Belum ada foto.'}
       </div></div>
       <div class="row" style="margin-top:8px">
         <button class="btn sm" data-a="shot-${v}">${x ? 'Foto ulang' : 'Ambil foto'}</button>
@@ -173,10 +177,19 @@ async function pageParticipant(code) {
       <label class="chk"><input type="checkbox" data-c="rok" ${c.rok ? 'checked' : ''}> Rok</label>
       <label class="chk"><input type="checkbox" data-c="jilbab" ${c.jilbab ? 'checked' : ''}> Jilbab</label>
       <label class="f">Catatan</label><textarea id="notes" rows="2">${esc(p.notes)}</textarea>
+      <details class="small"${ph.side || ph.front ? '' : ' open'}><summary><b>Sebelum foto</b> (tanpa stiker di badan)</summary><ul style="margin:6px 0;padding-left:18px">
+        <li>Kertas <b>kaki</b>: sisi luar tungkai kanan, menghadap kamera samping.</li>
+        <li>Kertas <b>lengan</b>: lipat L di lengan atas kanan, satu muka menghadap kamera depan.</li>
+        <li>Penanda biru lantai dan sisi bangku <b>segaris dengan kertas kaki</b>, sama jauhnya dari kamera samping.</li>
+        <li>Baju dan celana ketat supaya tepi lutut, paha, dan siku terlihat. Warnanya gelap, jangan putih atau pucat, supaya tidak menyatu dengan kertas.</li></ul></details>
       ${!ph.side || !ph.front ? `<button class="btn block" style="margin-top:10px" id="start">📷 Mulai foto (samping lalu depan)</button>` : ''}
     </div>
     ${card('side')}${card('front')}
-    <div class="card"><h2>Hasil ukur (mm)</h2><table class="dims">${DIMS.map(d => `<tr><td>${d.d}</td><td>${d.name}</td><td class="n">${dims[d.key] == null ? '–' : dims[d.key].toFixed(1)}</td></tr>`).join('')}</table>
+    <div class="card"><h2>Hasil ukur (mm)</h2>
+    <label class="f">Jarak kamera ke tengah bangku, dari meteran (m)</label><input type="number" step="0.01" min="0.5" id="dist" value="${dist ?? ''}" placeholder="mis. 4,00">
+    <table class="dims"><tr><th></th><th>Dimensi</th><th class="n">Tanpa koreksi</th><th class="n">Dikoreksi</th></tr>${DIMS.map(d => `<tr><td>${d.d}</td><td>${d.name}${ACROMION_DIMS.includes(d.key) ? ' <span style="color:#ef6c00">≈</span>' : ''}</td><td class="n">${fmt(dims[d.key])}</td><td class="n">${DEPTH_DIMS.includes(d.key) ? fmt(cor.dims?.[d.key]) : ''}</td></tr>`).join('')}</table>
+    <p class="small">Empat dimensi punya dua angka karena titiknya tidak sebidang dengan kertas kaki. ${cor.reason ? `<b style="color:#ef6c00">Angka koreksi belum ada: ${cor.reason}.</b>` : 'Angka koreksi memakai jarak kamera dan foto depan.'}<br>
+    <span style="color:#ef6c00">≈</span> letak ujung tulang bahu hanya perkiraan dari foto.</p>
     <p class="muted small">Waktu foto: ${p.times?.photoStart && p.times?.photoEnd ? Math.round((new Date(p.times.photoEnd) - new Date(p.times.photoStart)) / 1000) + ' detik' : '–'} · foto ulang: ${p.retakes || 0}
     · waktu periksa: ${(ph.side?.editSeconds || 0) + (ph.front?.editSeconds || 0)} detik</p></div>
     <button class="btn bad sm" id="del">Hapus peserta</button>`;
@@ -184,6 +197,16 @@ async function pageParticipant(code) {
     const q = await db.get('participants', code);
     q.clothing = Object.fromEntries([...view.querySelectorAll('[data-c]')].map(i => [i.dataset.c, i.checked]));
     q.notes = document.getElementById('notes').value; await db.put('participants', q);
+  };
+  document.getElementById('dist').onchange = async e => {
+    const v = +e.target.value;
+    if (!(v >= 0.5 && v <= 20)) return toast('Isi jarak dalam meter, misalnya 4,00');
+    await setSetting('distance_m', v); // dipakai juga untuk peserta berikutnya
+    for (const k of ['side', 'front']) {
+      const x = await db.get('photos', `${code}_${k}`);
+      if (x) { x.meta = { ...x.meta, settings: { ...x.meta?.settings, distance_m: v, distance_set: true } }; await db.put('photos', x); }
+    }
+    await save(); toast('Jarak tersimpan'); rerender();
   };
   view.querySelectorAll('[data-c]').forEach(i => i.onchange = save);
   document.getElementById('notes').onchange = save;
@@ -225,12 +248,12 @@ async function pageSettings() {
       <label class="f">Batas kemiringan HP (°)</label><input type="number" step="0.1" data-k="level_limit_deg" value="${s.level_limit_deg}">
       <label class="chk"><input type="checkbox" data-k="strict_pose" ${s.strict_pose ? 'checked' : ''}> Periksa postur (lutut, siku, paha, lengan, kepala)</label>
       <label class="f">Sisi penanda biru lantai/dudukan (mm)</label><input type="number" data-k="ref_marker_mm" value="${s.ref_marker_mm}">
-      <p class="muted small">Penanda lantai: tempel tegak pada balok kecil, tepi bawah rata lantai. Penanda dudukan: tempel di sisi bangku, tepi atas rata permukaan dudukan. Aplikasi mengoreksi setengah sisi penanda.</p>
+      <p class="muted small">Penanda lantai: tempel tegak pada balok kecil, tepi bawah rata lantai. Penanda dudukan: tempel di sisi bangku, tepi atas rata permukaan dudukan. Keduanya harus segaris dengan kertas kaki, sama jauhnya dari kamera samping. Aplikasi mengoreksi setengah sisi penanda.</p>
     </div>
-    <div class="card"><h2>Kalibrasi sensor kedataran</h2>
+    <div class="card"><h2>Koreksi sensor kedataran</h2>
       <p class="muted small">Sandarkan HP tegak pada permukaan yang tetap (misalnya penjepit tripod). Ikuti langkahnya. Koreksi sekarang: roll ${(+s.roll_offset).toFixed(2)}°, pitch ${(+s.pitch_offset).toFixed(2)}°.</p>
       <div id="live" class="small" style="font-variant-numeric:tabular-nums">Sensor: –</div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" id="cal-roll">Kalibrasi roll</button><button class="btn sm" id="cal-pitch">Kalibrasi pitch</button><button class="btn sm sec" id="cal-reset">Nol-kan</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="cal-roll">Koreksi roll</button><button class="btn sm" id="cal-pitch">Koreksi pitch</button><button class="btn sm sec" id="cal-reset">Nol-kan</button></div>
       <div id="calmsg" class="small" style="margin-top:6px"></div>
     </div>
     <div class="card"><h2>Penyimpanan</h2>
